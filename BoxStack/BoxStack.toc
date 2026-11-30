@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: BoxStack
+## Notes: Merges partial stacks between your characters in a trade: adds a button to the trade window that puts this character's share of partial stacks in. You still click Trade on both. Never opens or accepts a trade by itself.
+## Author: Royel-Payne
+## Version: 0.1.0
+## SavedVariables: BoxStackDB
+## X-License: MIT
+## X-Website: https://github.com/Royel-Payne/BoxStack
+## IconTexture: Interface\Icons\INV_Misc_Bag_10
+
+Keep.lua
+BoxStack.lua
+Options.lua
