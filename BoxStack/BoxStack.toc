@@ -2,7 +2,7 @@
 ## Title: BoxStack
 ## Notes: Merges partial stacks between your characters in a trade: adds a button to the trade window that puts this character's share of partial stacks in. You still click Trade on both. Never opens or accepts a trade by itself.
 ## Author: Royel-Payne
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: BoxStackDB
 ## SavedVariablesPerCharacter: BoxStackCharDB
 ## X-License: MIT
