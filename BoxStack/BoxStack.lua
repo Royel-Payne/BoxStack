@@ -17,6 +17,8 @@
 local _, ns = ...
 local PREFIX = "BoxStack"
 local MAX_TRADE = 6
+-- Backpack 0, bags 1-4, and the reagent bag (5) that Forever added
+local LAST_BAG = NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5
 local cfg, db, cdb
 
 local function Say(msg, ...) print("|cff66ccffBoxStack|r: " .. string.format(msg, ...)) end
@@ -63,7 +65,7 @@ end
 local function ScanCollect(ids)
     local out = {}
     if not ids or not next(ids) then return out end
-    for bag = 0, 4 do
+    for bag = 0, LAST_BAG do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             if info and ids[info.itemID] and Collectable(info) then
@@ -77,7 +79,7 @@ end
 -- { [itemID] = { total, max, slots = { {bag, slot, count}, ... non-full stacks } } } for mergeable items only
 local function Scan()
     local items = {}
-    for bag = 0, 4 do
+    for bag = 0, LAST_BAG do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             local ok, max = Mergeable(info)
@@ -349,7 +351,7 @@ end
 -- { {id, name, total, merges, collectable} }
 function ns.Candidates()
     local byId, list = {}, {}
-    for bag = 0, 4 do
+    for bag = 0, LAST_BAG do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             local merges = Mergeable(info)
@@ -376,7 +378,7 @@ local function ItemFrom(arg)
     if id then return tonumber(id), C_Item.GetItemNameByID(tonumber(id)) or arg:match("%[(.-)%]") end
     if arg ~= "" then
         local want = arg:lower()
-        for bag = 0, 4 do
+        for bag = 0, LAST_BAG do
             for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
                 local info = C_Container.GetContainerItemInfo(bag, slot)
                 if info and (info.itemName or ""):lower() == want then return info.itemID, info.itemName end

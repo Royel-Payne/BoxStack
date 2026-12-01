@@ -137,7 +137,8 @@ local function List(parent, label, left, right)
         rows[i] = r
         return r
     end
-    -- items: { {id, name, note, buttons = { {text, onClick} (rightmost first), ... }} }
+    -- items: { {id, name, note, buttons = { [column] = {text, onClick} }} }, column 1 is the rightmost: each kind of
+    -- button stays in its own column, and a column with nothing to do on that row is left empty
     return function(items, emptyText)
         for i, it in ipairs(items) do
             local r = Row(i)
@@ -145,7 +146,7 @@ local function List(parent, label, left, right)
             r.name:SetText(it.name)
             r.note:SetText(it.note or "")
             for b, btn in ipairs(r.buttons) do
-                local spec = it.buttons and it.buttons[b]
+                local spec = it.buttons and it.buttons[b]   -- by column, may have gaps
                 if spec then
                     btn:SetText(spec[1])
                     btn:SetScript("OnClick", spec[2])
@@ -188,14 +189,16 @@ refreshers[#refreshers + 1] = function()
     showKept(items, "Nothing kept or collected yet.")
     local bags = {}
     for _, it in ipairs(ns.Candidates()) do
-        local buttons = {}
-        if it.collectable and not ns.Collects(it.id) then
-            buttons[#buttons + 1] = { "Collect", function() ns.Collect(it.id, it.name) Refresh() end }
+        local buttons, any = {}, false
+        if it.collectable and not ns.Collects(it.id) then         -- right column: Collect
+            buttons[1] = { "Collect", function() ns.Collect(it.id, it.name) Refresh() end }
+            any = true
         end
-        if it.merges then
-            buttons[#buttons + 1] = { "Keep", function() ns.Keep(it.id, it.name) Refresh() end }
+        if it.merges then                                         -- left column: Keep
+            buttons[2] = { "Keep", function() ns.Keep(it.id, it.name) Refresh() end }
+            any = true
         end
-        if #buttons > 0 then bags[#bags + 1] = { id = it.id, name = it.name, note = "x" .. it.total, buttons = buttons } end
+        if any then bags[#bags + 1] = { id = it.id, name = it.name, note = "x" .. it.total, buttons = buttons } end
     end
     showBags(bags, "Nothing in your bags to keep or collect.")
 end

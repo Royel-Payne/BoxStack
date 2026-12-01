@@ -38,6 +38,8 @@ For every item **both** characters carry a partial stack of, the one carrying fe
 one carrying more (a tie goes to the name that sorts first). Full stacks never move, and nothing moves when the other
 character has only full stacks of it, so no bag slot is ever wasted.
 
+The reagent bag counts like any other bag.
+
 Never moved: bound items, quest items, things that don't stack, and by default grey items and consumables (food,
 drink, potions, bandages: each character keeps its own).
 

@@ -389,6 +389,18 @@ do
     assert(not env.BoxStackCharDB.collect[6303], "again: stops collecting")
 end
 
+-- the reagent bag (5) is scanned like any other bag
+do
+    bus = {}
+    local a = client("Arden", "Brisa", { [0] = { { 2589, 12 } } })
+    local b = client("Brisa", "Arden", { [0] = {}, [5] = { { 2589, 3 } } })
+    local both = { Arden = a, Brisa = b }
+    for _, c in pairs(both) do c.fire("PLAYER_LOGIN") c.fire("TRADE_SHOW") end
+    deliver(both)
+    b.button():Click()
+    assert(b.given() == "Linen Cloth 3", "reagent bag: " .. b.given())
+end
+
 -- the bags open with a trade window and close with it (only if it opened them: CloseAllBags(TradeFrame) checks that)
 do
     local c = client("Arden", "Brisa", { [0] = { { 2589, 5 } } })
