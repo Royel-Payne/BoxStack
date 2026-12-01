@@ -4,6 +4,8 @@ BoxStackConfig = {
     keepConsumables = true,
     -- Grey items get sold anyway: only white (1) and better are merged.
     minQuality = 1,
+    -- Open your bags when a trade window opens (and close them with it, if the trade opened them).
+    openBags = true,
     -- Items to always leave where they are, by item ID or exact name:
     keep = {
         -- [2589] = true,            -- Linen Cloth

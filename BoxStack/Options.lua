@@ -1,10 +1,10 @@
 -- BoxStack settings page: Options > AddOns > BoxStack, or /bst options.
--- Two switches (consumables, greys) and the keep list: kept items with Remove, beside the items in your bags that could
+-- Two switches (consumables, greys), opening the bags with a trade, and the keep list: kept items with Remove, beside the items in your bags that could
 -- merge with Keep (this window closes the bags, so they are listed here; Alt+click in the bags works too). Items from Keep.lua show but can only be changed in that file.
 local _, ns = ...
 if not (Settings and Settings.RegisterCanvasLayoutCategory) then return end
 
-local BOX_PAD, ROW, LIST_ROWS = 10, 24, 12
+local BOX_PAD, ROW, LIST_ROWS = 10, 24, 11
 
 local function tooltip(owner, title, text)
     owner:HookScript("OnEnter", function(self)
@@ -78,8 +78,15 @@ checkbox(merges, merges.top + ROW, "Keep grey items with each character",
     function() return (ns.Setting("minQuality") or 1) >= 1 end,
     function(on) ns.SetSetting("minQuality", on and 1 or 0) end)
 
+-- Trade window ------------------------------------------------------------------------------------------------------
+local trade = section(panel, merges, "Trade window", "Any trade, not only with your other character.", ROW + 36)
+checkbox(trade, trade.top, "Open your bags when a trade opens",
+    "So you can click items into the trade right away. They close with the trade, unless they were open already.",
+    function() return ns.Setting("openBags") ~= false end,
+    function(on) ns.SetSetting("openBags", on) end)
+
 -- Keep list: kept items (Remove) beside the items in your bags that could merge (Keep) ---------------------------
-local kept = section(panel, merges, "Kept items",
+local kept = section(panel, trade, "Kept items",
     "Never merged by either character. Click Keep on the right, or Alt+click the item in your bags.",
     30 + LIST_ROWS * ROW + 34)
 
@@ -177,6 +184,7 @@ panel.OnRefresh = Refresh
 panel.OnDefault = function()
     ns.SetSetting("keepConsumables", nil)
     ns.SetSetting("minQuality", nil)
+    ns.SetSetting("openBags", nil)
     Refresh()
 end
 panel:SetScript("OnShow", Refresh)

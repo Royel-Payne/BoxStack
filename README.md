@@ -27,6 +27,9 @@ Made for **WoW: Forever**. Not tested on other WoW versions.
 Other button texts: **No partial stacks to give** (this character has nothing to send this time),
 **Partial stacks: all in**, and **… has no BoxStack** (the other character doesn't run it, so nothing happens).
 
+Any trade window (with anyone) also opens your bags, so you can click items in right away. They close again with the
+trade, unless they were already open. Switch it off on the settings page ("Open your bags when a trade opens").
+
 ### What moves
 
 For every item **both** characters carry a partial stack of, the one carrying fewer gives its partial stacks to the

@@ -48,6 +48,9 @@ local function client(name, other, bags, keep)
     env.ClickTradeButton = function(i) if cursor and not trade[i] then trade[i] = cursor cursor = nil end end
     env.GetTradePlayerItemInfo = function(i) if trade[i] then return "x" end end
     env.TradeFrame = {}
+    env.bagCalls = {}
+    env.OpenAllBags = function(frame) env.bagCalls[#env.bagCalls + 1] = { "open", frame } end
+    env.CloseAllBags = function(frame) env.bagCalls[#env.bagCalls + 1] = { "close", frame } end
     env.GameTooltip = { SetOwner = function() end, AddLine = function() end, Show = function() end, Hide = function() end,
                         GetItem = function() if env.hover then return ITEMS[env.hover][1], "|Hitem:" .. env.hover .. "::|h" end end }
     env.CreateFrame = function(kind, name)
@@ -258,7 +261,7 @@ do
     env.panel.scripts.OnShow()
     local checks = {}
     for _, f in ipairs(made) do if f.kind == "CheckButton" then checks[#checks + 1] = f end end
-    assert(#checks == 2 and checks[1].checked == true and checks[2].checked == true, "switches show the defaults")
+    assert(#checks == 3 and checks[1].checked and checks[2].checked and checks[3].checked, "switches show the defaults")
     local function buttons(label)
         local out = {}
         for _, f in ipairs(made) do
@@ -283,6 +286,20 @@ do
     panel = env.panel
     panel.OnDefault()
     assert(env.ns.Setting("keepConsumables") == true, "defaults back to Keep.lua")
+end
+
+-- the bags open with a trade window and close with it (only if it opened them: CloseAllBags(TradeFrame) checks that)
+do
+    local c = client("Arden", "Brisa", { [0] = { { 2589, 5 } } })
+    c.fire("PLAYER_LOGIN")
+    c.fire("TRADE_SHOW")
+    local calls = c.env.bagCalls
+    assert(#calls == 1 and calls[1][1] == "open" and calls[1][2] == c.env.TradeFrame, "bags open with the trade")
+    c.fire("TRADE_CLOSED")
+    assert(#calls == 2 and calls[2][1] == "close" and calls[2][2] == c.env.TradeFrame, "and close with it")
+    c.env.ns.SetSetting("openBags", false)
+    c.fire("TRADE_SHOW")
+    assert(#calls == 2, "switched off: bags left alone")
 end
 
 io.write("stack harness OK\n")

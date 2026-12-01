@@ -189,6 +189,8 @@ f:SetScript("OnEvent", function(_, event, ...)
         db.keep = db.keep or {}                     -- [itemID] = name, added with /boxstack keep
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     elseif event == "TRADE_SHOW" then
+        -- like the mailbox and the auction house do: bags open with the window, and close with it only if it opened them
+        if Setting("openBags") ~= false and OpenAllBags and TradeFrame then OpenAllBags(TradeFrame) end
         MakeButton()
         partner, theirs, parts, give = GetUnitName("NPC", true), nil, {}, nil
         myItems = Scan()
@@ -200,6 +202,7 @@ f:SetScript("OnEvent", function(_, event, ...)
         C_Timer.After(3.5, Refresh)
     elseif event == "TRADE_CLOSED" then
         partner, theirs, give = nil, nil, nil
+        if CloseAllBags and TradeFrame then CloseAllBags(TradeFrame) end
     elseif event == "TRADE_PLAYER_ITEM_CHANGED" then
         Refresh()
     elseif event == "CHAT_MSG_ADDON" then
