@@ -4,6 +4,7 @@
 ## Author: Royel-Payne
 ## Version: 0.1.0
 ## SavedVariables: BoxStackDB
+## SavedVariablesPerCharacter: BoxStackCharDB
 ## X-License: MIT
 ## X-Website: https://github.com/Royel-Payne/BoxStack
 ## IconTexture: Interface\Icons\INV_Misc_Bag_10

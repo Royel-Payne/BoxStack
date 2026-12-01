@@ -9,11 +9,15 @@
 -- kept: in Keep.lua or added in game (/boxstack keep or the options page, saved per account). The options page's
 -- two switches override Keep.lua's. A kept item is not offered, so it does not
 -- move in either direction even when only one character keeps it. It never opens, accepts or cancels a trade.
+--
+-- Collected items (per character: /boxstack collect, Ctrl+Alt+click, or the options page): the other character gives
+-- ALL its stacks of them, full or partial, food and potions included (e.g. raw fish to the character who cooks).
+-- Each client sends its collect list with its inventory. An item both collect, or the giver keeps, is not given.
 
 local _, ns = ...
 local PREFIX = "BoxStack"
 local MAX_TRADE = 6
-local cfg, db
+local cfg, db, cdb
 
 local function Say(msg, ...) print("|cff66ccffBoxStack|r: " .. string.format(msg, ...)) end
 local function Short(name) return name and (name:match("^([^%-]+)") or name) or nil end
@@ -29,16 +33,45 @@ end
 ns.Setting = Setting
 function ns.SetSetting(key, value) db[key] = value end
 
+local function Kept(id, name)
+    local keep, mine = cfg.keep or {}, db and db.keep or {}
+    return keep[id] or keep[name or ""] or mine[id] or false
+end
+
 local function Mergeable(info)
     if not info or info.isBound or (info.quality or 0) < (Setting("minQuality") or 1) then return false end
-    local keep, mine = cfg.keep or {}, db and db.keep or {}
-    if keep[info.itemID] or keep[info.itemName or ""] or mine[info.itemID] then return false end
+    if Kept(info.itemID, info.itemName) then return false end
     local max = C_Item.GetItemMaxStackSizeByID(info.itemID)
     if not max or max <= 1 then return false end
     local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(info.itemID)
     if classID == 12 then return false end                         -- quest items
     if classID == 0 and Setting("keepConsumables") ~= false then return false end
     return true, max
+end
+
+-- Could this be given to a character that collects it? Anything tradeable that stacks: kept items and quest items
+-- never, but food, potions and greys are fine (you asked for them by name).
+local function Collectable(info)
+    if not info or info.isBound or Kept(info.itemID, info.itemName) then return false end
+    local max = C_Item.GetItemMaxStackSizeByID(info.itemID)
+    if not max or max <= 1 then return false end
+    local _, _, _, _, _, classID = C_Item.GetItemInfoInstant(info.itemID)
+    return classID ~= 12
+end
+
+-- Every stack (full or not) of the items in `ids` that can be given: { {bag, slot, count, id}, ... } in bag order
+local function ScanCollect(ids)
+    local out = {}
+    if not ids or not next(ids) then return out end
+    for bag = 0, 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and ids[info.itemID] and Collectable(info) then
+                out[#out + 1] = { bag, slot, info.stackCount, info.itemID }
+            end
+        end
+    end
+    return out
 end
 
 -- { [itemID] = { total, max, slots = { {bag, slot, count}, ... non-full stacks } } } for mergeable items only
@@ -64,11 +97,12 @@ end
 -- The plan: the same on both clients
 ------------------------------------------------------------------------------------------------------------------------
 -- mine/theirs: { [itemID] = total } of items with a partial stack. Returns the item IDs this character gives.
-local function Plan(meName, mine, otherName, theirs)
+-- collected: item IDs either character collects; those go by the collect rule instead, never by merging.
+local function Plan(meName, mine, otherName, theirs, collected)
     local give = {}
     for id, myTotal in pairs(mine) do
         local theirTotal = theirs[id]
-        if theirTotal then
+        if theirTotal and not (collected and collected[id]) then
             local iGive = myTotal < theirTotal or (myTotal == theirTotal and meName:lower() > otherName:lower())
             if iGive then give[#give + 1] = id end
         end
@@ -81,22 +115,35 @@ end
 -- Messages: "I<n>/<of>:id=total,id=total,..." in chunks under 255 characters
 ------------------------------------------------------------------------------------------------------------------------
 local partner, theirs, parts, myItems
+local theirCollect, collectParts            -- item IDs the other character collects (from its "C" messages)
 
 local function Send(text)
     local channel = IsInGroup() and "PARTY" or "WHISPER"
     C_ChatInfo.SendAddonMessage(PREFIX, text, channel, channel == "WHISPER" and partner or nil)
 end
 
-local function SendInventory()
-    local list = {}
-    for id, it in pairs(myItems) do list[#list + 1] = id .. "=" .. it.total end
-    table.sort(list)
+local function Chunks(list)
     local chunks, cur = {}, ""
     for _, e in ipairs(list) do
         if #cur + #e + 1 > 230 then chunks[#chunks + 1] = cur cur = "" end
         cur = cur == "" and e or (cur .. "," .. e)
     end
     chunks[#chunks + 1] = cur
+    return chunks
+end
+
+-- The collect list goes first ("C"), then the inventory ("I"): the other side plans once the inventory is complete.
+-- (BoxStack 0.1.0 ignores "C" messages, so it still merges with a newer version, it just gives nothing collected.)
+local function SendInventory()
+    local ids = {}
+    for id in pairs(cdb and cdb.collect or {}) do ids[#ids + 1] = tostring(id) end
+    table.sort(ids)
+    local chunks = Chunks(ids)
+    for i, c in ipairs(chunks) do Send(string.format("C%d/%d:%s", i, #chunks, c)) end
+    local list = {}
+    for id, it in pairs(myItems) do list[#list + 1] = id .. "=" .. it.total end
+    table.sort(list)
+    chunks = Chunks(list)
     for i, c in ipairs(chunks) do Send(string.format("I%d/%d:%s", i, #chunks, c)) end
 end
 
@@ -105,16 +152,29 @@ end
 ------------------------------------------------------------------------------------------------------------------------
 local button, give, waitingSince
 
+-- Items the other character collects that this one carries (and does not collect itself): all stacks go.
+local function CollectIDs()
+    local ids, mine = {}, cdb and cdb.collect or {}
+    for id in pairs(theirCollect or {}) do if not mine[id] then ids[id] = true end end
+    return ids
+end
+
 local function Planned()
-    -- the bag slots to put in: this character's partial stacks of the items it gives, not yet in the trade
+    -- the bag slots to put in, not yet in the trade: every stack of what the other character collects first, then this
+    -- character's partial stacks of the items it gives
     local out = {}
+    for _, s in ipairs(ScanCollect(CollectIDs())) do
+        local info = C_Container.GetContainerItemInfo(s[1], s[2])
+        if info and not info.isLocked then out[#out + 1] = s end
+    end
+    local nCollect = #out
     for _, id in ipairs(give or {}) do
         for _, s in ipairs(myItems[id] and myItems[id].slots or {}) do
             local info = C_Container.GetContainerItemInfo(s[1], s[2])
             if info and info.itemID == id and not info.isLocked then out[#out + 1] = s end
         end
     end
-    return out
+    return out, nCollect
 end
 
 local function Refresh()
@@ -125,10 +185,17 @@ local function Refresh()
         button:Disable()
         return
     end
-    local n = #Planned()
+    local planned, nCollect = Planned()
+    local n = #planned
+    local collecting = #ScanCollect(CollectIDs()) > 0   -- carrying any (in the trade already or not)
     if n == 0 then
-        button:SetText(#(give or {}) == 0 and "No partial stacks to give" or "Partial stacks: all in")
+        button:SetText((#(give or {}) == 0 and not collecting) and "No partial stacks to give"
+            or (collecting and "All in" or "Partial stacks: all in"))
         button:Disable()
+    elseif nCollect > 0 then
+        button:SetText(string.format("Give %d stack%s to %s", math.min(n, MAX_TRADE), n == 1 and "" or "s",
+            Short(partner) or "them"))
+        button:Enable()
     else
         button:SetText(string.format("Give %d partial stack%s", math.min(n, MAX_TRADE), n == 1 and "" or "s"))
         button:Enable()
@@ -165,8 +232,9 @@ local function MakeButton()
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine("BoxStack")
-        GameTooltip:AddLine("Puts this character's partial stacks of items you both carry into the trade, " ..
-            "when the other character has more of them. Click Trade on both to finish.", 1, 1, 1, true)
+        GameTooltip:AddLine("Puts into the trade: everything the other character collects, and this character's " ..
+            "partial stacks of items you both carry when the other character has more of them. " ..
+            "Click Trade on both to finish.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -187,12 +255,16 @@ f:SetScript("OnEvent", function(_, event, ...)
         BoxStackDB = BoxStackDB or {}
         db = BoxStackDB
         db.keep = db.keep or {}                     -- [itemID] = name, added with /boxstack keep
+        BoxStackCharDB = BoxStackCharDB or {}
+        cdb = BoxStackCharDB
+        cdb.collect = cdb.collect or {}             -- [itemID] = name: this character collects these (per character)
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
     elseif event == "TRADE_SHOW" then
         -- like the mailbox and the auction house do: bags open with the window, and close with it only if it opened them
         if Setting("openBags") ~= false and OpenAllBags and TradeFrame then OpenAllBags(TradeFrame) end
         MakeButton()
         partner, theirs, parts, give = GetUnitName("NPC", true), nil, {}, nil
+        theirCollect, collectParts = nil, {}
         myItems = Scan()
         waitingSince = GetTime()
         if button then button:Show() end
@@ -201,7 +273,7 @@ f:SetScript("OnEvent", function(_, event, ...)
         Refresh()
         C_Timer.After(3.5, Refresh)
     elseif event == "TRADE_CLOSED" then
-        partner, theirs, give = nil, nil, nil
+        partner, theirs, give, theirCollect = nil, nil, nil, nil
         if CloseAllBags and TradeFrame then CloseAllBags(TradeFrame) end
     elseif event == "TRADE_PLAYER_ITEM_CHANGED" then
         Refresh()
@@ -212,6 +284,18 @@ f:SetScript("OnEvent", function(_, event, ...)
             if myItems then SendInventory() end
             return
         end
+        local cn, cof, cbody = text:match("^C(%d+)/(%d+):(.*)$")
+        if cn then
+            collectParts[tonumber(cn)] = cbody
+            for i = 1, tonumber(cof) do if not collectParts[i] then return end end
+            theirCollect = {}
+            for i = 1, tonumber(cof) do
+                for id in collectParts[i]:gmatch("%d+") do theirCollect[tonumber(id)] = true end
+            end
+            collectParts = {}
+            if theirs then ns.Replan() end
+            return
+        end
         local n, of, body = text:match("^I(%d+)/(%d+):(.*)$")
         if not n then return end
         parts[tonumber(n)] = body
@@ -220,17 +304,35 @@ f:SetScript("OnEvent", function(_, event, ...)
         for i = 1, tonumber(of) do
             for id, total in parts[i]:gmatch("(%d+)=(%d+)") do theirs[tonumber(id)] = tonumber(total) end
         end
-        local mine = {}
-        for id, it in pairs(myItems) do mine[id] = it.total end
-        give = Plan(Short(UnitName("player")), mine, Short(partner), theirs)
-        Refresh()
+        parts = {}
+        ns.Replan()
     end
 end)
+
+function ns.Replan()
+    local mine, collected = {}, {}
+    for id, it in pairs(myItems or {}) do mine[id] = it.total end
+    for id in pairs(cdb and cdb.collect or {}) do collected[id] = true end
+    for id in pairs(theirCollect or {}) do collected[id] = true end
+    give = Plan(Short(UnitName("player")), mine, Short(partner), theirs or {}, collected)
+    Refresh()
+end
 
 -- The keep list, for the slash command and the options page.
 function ns.Keep(id, name) db.keep[id] = name or C_Item.GetItemNameByID(id) or tostring(id) end
 function ns.Unkeep(id) db.keep[id] = nil end
 function ns.InFile(id, name) return cfg.keep and (cfg.keep[id] or (name and cfg.keep[name])) and true or false end
+-- The collect list (this character only)
+function ns.Collect(id, name) cdb.collect[id] = name or C_Item.GetItemNameByID(id) or tostring(id) end
+function ns.Uncollect(id) cdb.collect[id] = nil end
+function ns.Collects(id) return cdb and cdb.collect[id] and true or false end
+function ns.CollectList()
+    local list = {}
+    for id, name in pairs(cdb and cdb.collect or {}) do list[#list + 1] = { id = id, name = name } end
+    table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+    return list
+end
+
 -- { {id, name, fromFile}, ... } sorted by name
 function ns.KeptList()
     local list = {}
@@ -243,16 +345,19 @@ function ns.KeptList()
     return list
 end
 
--- Every item in the bags that could be merged (stack, partial or not), for the options page: { {id, name, total} }
+-- Every item in the bags that could be merged or collected (stack, partial or not), for the options page:
+-- { {id, name, total, merges, collectable} }
 function ns.Candidates()
     local byId, list = {}, {}
     for bag = 0, 4 do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-            if Mergeable(info) then
+            local merges = Mergeable(info)
+            if merges or Collectable(info) then
                 local it = byId[info.itemID]
                 if not it then
-                    it = { id = info.itemID, name = info.itemName or C_Item.GetItemNameByID(info.itemID) or tostring(info.itemID), total = 0 }
+                    it = { id = info.itemID, name = info.itemName or C_Item.GetItemNameByID(info.itemID) or tostring(info.itemID),
+                           total = 0, merges = merges, collectable = Collectable(info) }
                     byId[info.itemID] = it
                     list[#list + 1] = it
                 end
@@ -302,13 +407,26 @@ local function ToggleKeep(id)
     end
     if ns.RefreshOptions then ns.RefreshOptions() end
 end
+-- Ctrl+Alt+click: this character collects it, or (already collecting) stops.
+local function ToggleCollect(id)
+    local name = C_Item.GetItemNameByID(id) or tostring(id)
+    if ns.Collects(id) then
+        ns.Uncollect(id)
+        Say("%s: no longer collected by this character.", name)
+    else
+        ns.Collect(id, name)
+        Say("%s: your other character gives you all of it in a trade now (Ctrl+Alt+click again to undo).", name)
+    end
+    if ns.RefreshOptions then ns.RefreshOptions() end
+end
 if HandleModifiedItemClick and hooksecurefunc then
     hooksecurefunc("HandleModifiedItemClick", function(link, itemLocation)
-        if not db or not IsAltKeyDown() or IsShiftKeyDown() or IsControlKeyDown() then return end
+        if not db or not IsAltKeyDown() or IsShiftKeyDown() then return end
         if GetMouseButtonClicked and GetMouseButtonClicked() ~= "LeftButton" then return end
         if not (itemLocation and itemLocation.IsBagAndSlot and itemLocation:IsBagAndSlot()) then return end
         local id = link and link:match("item:(%d+)")
-        if id then ToggleKeep(tonumber(id)) end
+        if not id then return end
+        if IsControlKeyDown() then ToggleCollect(tonumber(id)) else ToggleKeep(tonumber(id)) end
     end)
 end
 
@@ -319,6 +437,9 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
         local id = data and data.id
         if id and (db.keep[id] or ns.InFile(id, C_Item.GetItemNameByID(id))) then
             tooltip:AddLine("BoxStack: kept with each character", 0.4, 0.8, 1)
+        end
+        if id and ns.Collects(id) then
+            tooltip:AddLine("BoxStack: collected by this character", 0.4, 0.8, 1)
         end
     end)
 end
@@ -343,11 +464,27 @@ SlashCmdList.BOXSTACK = function(input)
         else
             Say("%s was not on the keep list.", name or id)
         end
+    elseif cmd == "collect" or cmd == "uncollect" then
+        local id, name, err = ItemFrom(arg)
+        if not id then Say("%s.", err) return end
+        if cmd == "collect" then
+            ns.Collect(id, name)
+            Say("%s: your other character gives you all of it in a trade now.", name or id)
+        elseif ns.Collects(id) then
+            ns.Uncollect(id)
+            Say("%s: no longer collected by this character.", name or id)
+        else
+            Say("%s was not on the collect list.", name or id)
+        end
+        if ns.RefreshOptions then ns.RefreshOptions() end
     elseif cmd == "keeps" then
         local list = {}
         for _, it in ipairs(ns.KeptList()) do list[#list + 1] = it.name .. (it.fromFile and " (Keep.lua)" or "") end
         Say("kept: %s%s.", #list > 0 and table.concat(list, ", ") or "nothing",
             Setting("keepConsumables") ~= false and "; and all food, drink, potions and bandages" or "")
+        local col = {}
+        for _, it in ipairs(ns.CollectList()) do col[#col + 1] = it.name end
+        Say("this character collects: %s.", #col > 0 and table.concat(col, ", ") or "nothing")
     elseif cmd == "options" or cmd == "config" then
         if ns.OpenOptions then ns.OpenOptions() else Say("the options page needs the game's Settings window.") end
     else
@@ -358,7 +495,7 @@ SlashCmdList.BOXSTACK = function(input)
         end
         Say("%d mergeable items in partial stacks%s. Open a trade with your other character to merge.", n,
             n > 0 and (": " .. table.concat(list, ", ")) or "")
-        Say("Alt+click an item in your bags to keep it with each character (again to undo). " ..
-            "/boxstack keep|unkeep [item], keeps, options.")
+        Say("Alt+click an item in your bags to keep it with each character, Ctrl+Alt+click to collect it (your other " ..
+            "character gives you all of it); again to undo. /boxstack keep|unkeep|collect|uncollect [item], keeps, options.")
     end
 end

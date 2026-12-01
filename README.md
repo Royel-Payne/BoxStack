@@ -24,6 +24,8 @@ Made for **WoW: Forever**. Not tested on other WoW versions.
 2. Under each trade window a button reads **Give N partial stacks**. Click it on both characters.
 3. Click **Trade** on both. A trade holds 6 items per side: if there are more, chat says so; open another trade.
 
+When the other character **collects** something you carry (see below), the button reads **Give N stacks to <name>**.
+
 Other button texts: **No partial stacks to give** (this character has nothing to send this time),
 **Partial stacks: all in**, and **… has no BoxStack** (the other character doesn't run it, so nothing happens).
 
@@ -48,19 +50,33 @@ drink, potions, bandages: each character keeps its own).
 - Keeping an item on **either** character is enough: it then doesn't move in either direction.
 - The list is saved per WoW account. `Keep.lua` in the addon folder holds defaults you can edit by hand.
 
+### Collecting: one character gets all of an item
+
+Say one character cooks: mark the raw fish as **collected** on that character, and in every trade the other character
+gives **all** of its stacks of it, full ones too, along with the usual partial stacks.
+
+- **Ctrl+Alt+click** the item in the cook's bags (again to undo), or click **Collect** on the settings page, or
+  `/bst collect [item]`. Collected items say so in their tooltip.
+- The list belongs to the character, not the account, so set it on the one that should receive.
+- Food, potions and greys can be collected (you asked for them by name). Bound and quest items can't, and an item the
+  giver **keeps** stays kept.
+- If both characters collect the same item, neither gives it.
+- The other character needs this version of BoxStack too; an older one just merges as before.
+
 ### Commands
 
 | Command | Does |
 |---|---|
 | `/bst` or `/boxstack` | lists what could merge right now |
 | `/bst keep [item]` / `/bst unkeep [item]` | keep or un-keep: shift-click the item into the command, type its exact name, or give nothing to use the item under the mouse |
-| `/bst keeps` | lists what is kept |
+| `/bst collect [item]` / `/bst uncollect [item]` | this character collects it (the other gives all of it), or stops |
+| `/bst keeps` | lists what is kept and what this character collects |
 | `/bst options` | opens the settings page |
 
 ## How it works
 
 When a trade opens, each character sends the other a short hidden addon message listing the items it holds in
-partial stacks. Both work out the same plan from the two lists, so they agree on who gives what without any extra
+partial stacks, and the items it collects. Both work out the same plan from the two lists, so they agree on who gives what without any extra
 step. The button then picks each item up from the bags and drops it into a free trade slot, the same thing you would
 do by hand.
 

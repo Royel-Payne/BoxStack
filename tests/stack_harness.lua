@@ -8,6 +8,8 @@ local ITEMS = {   -- id = {name, max stack, classID, quality}
     [3164] = { "Discolored Worg Heart", 20, 12, 1 }, -- quest item: stays
     [6948] = { "Hearthstone", 1, 15, 1 },
     [2318] = { "Light Leather", 20, 7, 1 },
+    [6291] = { "Raw Brilliant Smallfish", 20, 0, 1 },  -- food (consumable), but can be collected
+    [6303] = { "Raw Slitherskin Mackerel", 20, 0, 1 },
 }
 
 local bus = {}          -- messages in flight: {to, prefix, text, sender}
@@ -279,6 +281,12 @@ do
     assert(#buttons("Keep") == 2 and #buttons("Remove") == 1, "moved to the kept list")
     buttons("Remove")[1].scripts.OnClick()
     assert(not env.BoxStackDB.keep[2770] and #buttons("Keep") == 3, "Remove puts it back")
+    assert(#buttons("Collect") == 3, "Collect buttons: " .. #buttons("Collect"))
+    buttons("Collect")[1].scripts.OnClick()                   -- Copper Ore
+    assert(env.BoxStackCharDB.collect[2770], "Collect from the bag list")
+    assert(#buttons("Collect") == 2 and #buttons("Remove") == 1 and #buttons("Keep") == 3, "listed as collected")
+    buttons("Remove")[1].scripts.OnClick()
+    assert(not env.BoxStackCharDB.collect[2770] and #buttons("Collect") == 3, "Remove stops collecting")
     -- untick consumables: food now merges
     checks[1].checked = false
     checks[1].scripts.OnClick(checks[1])
@@ -286,6 +294,99 @@ do
     panel = env.panel
     panel.OnDefault()
     assert(env.ns.Setting("keepConsumables") == true, "defaults back to Keep.lua")
+end
+
+-- collecting: Brisa cooks, so she collects raw fish; Arden gives every stack of it, full ones too
+do
+    bus = {}
+    local a = client("Arden", "Brisa", { [0] = { { 6291, 20 }, { 6291, 7 }, { 6303, 3 }, { 2589, 4 }, { 6291, 2, true } } })
+    local b = client("Brisa", "Arden", { [0] = { { 6291, 5 }, { 2589, 12 } } })
+    local both = { Arden = a, Brisa = b }
+    for _, c in pairs(both) do c.fire("PLAYER_LOGIN") end
+    b.env.SlashCmdList.BOXSTACK("collect Raw Brilliant Smallfish")
+    assert(b.env.BoxStackCharDB.collect[6291] == "Raw Brilliant Smallfish", "collect saved per character")
+    for _, c in pairs(both) do c.fire("TRADE_SHOW") end
+    deliver(both)
+    assert(a.button().text == "Give 3 stacks to Brisa", a.button().text)
+    a.button():Click()
+    -- the bound fish stays; the mackerel is not collected; cloth merges as usual (Arden has less)
+    assert(a.given() == "Linen Cloth 4, Raw Brilliant Smallfish 20, Raw Brilliant Smallfish 7", "Arden gives: " .. a.given())
+    assert(b.button().text == "No partial stacks to give", "Brisa never gives what she collects: " .. b.button().text)
+    assert(a.button().text == "All in", a.button().text)
+
+    -- both collect it: nobody gives it, and it does not merge either
+    a.env.SlashCmdList.BOXSTACK("collect Raw Brilliant Smallfish")
+    for _, c in pairs(both) do c.trade = nil end
+    local a2 = client("Arden", "Brisa", { [0] = { { 6291, 7 } } })
+    local b2 = client("Brisa", "Arden", { [0] = { { 6291, 5 } } })
+    local both2 = { Arden = a2, Brisa = b2 }
+    bus = {}
+    for _, c in pairs(both2) do c.fire("PLAYER_LOGIN") c.env.BoxStackCharDB.collect[6291] = "x" c.env.ns.SetSetting("keepConsumables", false) end
+    for _, c in pairs(both2) do c.fire("TRADE_SHOW") end
+    deliver(both2)
+    assert(a2.button().text == "No partial stacks to give" and b2.button().text == "No partial stacks to give",
+        a2.button().text .. " / " .. b2.button().text)
+
+    -- the giver keeps it: kept wins
+    bus = {}
+    local a3 = client("Arden", "Brisa", { [0] = { { 6291, 7 } } }, { [6291] = true })
+    local b3 = client("Brisa", "Arden", { [0] = {} })
+    local both3 = { Arden = a3, Brisa = b3 }
+    for _, c in pairs(both3) do c.fire("PLAYER_LOGIN") end
+    b3.env.BoxStackCharDB.collect[6291] = "Raw Brilliant Smallfish"
+    for _, c in pairs(both3) do c.fire("TRADE_SHOW") end
+    deliver(both3)
+    assert(a3.button().text == "No partial stacks to give", "kept by the giver: " .. a3.button().text)
+
+    -- the collect list arriving after the inventory still counts
+    bus = {}
+    local a4 = client("Arden", "Brisa", { [0] = { { 6291, 7 } } })
+    local b4 = client("Brisa", "Arden", { [0] = {} })
+    local both4 = { Arden = a4, Brisa = b4 }
+    for _, c in pairs(both4) do c.fire("PLAYER_LOGIN") end
+    b4.env.BoxStackCharDB.collect[6291] = "Raw Brilliant Smallfish"
+    a4.fire("TRADE_SHOW")
+    b4.fire("TRADE_SHOW")
+    table.sort(bus, function(x, y) return x.text:sub(1, 1) > y.text:sub(1, 1) end)   -- Q and I before C
+    deliver(both4)
+    assert(a4.button().text == "Give 1 stack to Brisa", "late collect list: " .. a4.button().text)
+
+    -- an older BoxStack (no collect messages): merging still works, nothing collected
+    bus = {}
+    local a5 = client("Arden", "Brisa", { [0] = { { 6291, 7 }, { 2589, 4 } } })
+    local b5 = client("Brisa", "Arden", { [0] = { { 2589, 9 } } })
+    local both5 = { Arden = a5, Brisa = b5 }
+    for _, c in pairs(both5) do c.fire("PLAYER_LOGIN") end
+    b5.env.BoxStackCharDB.collect[6291] = "Raw Brilliant Smallfish"
+    for _, c in pairs(both5) do c.fire("TRADE_SHOW") end
+    while #bus > 0 do                                   -- as if Brisa ran 0.1.0: no "C" messages ever arrive
+        local m = table.remove(bus, 1)
+        if m.text:sub(1, 1) ~= "C" then both5[m.to].fire("CHAT_MSG_ADDON", m.prefix, m.text, "PARTY", m.sender) end
+    end
+    assert(a5.button().text == "Give 1 partial stack", "old partner: " .. a5.button().text)
+
+    -- Ctrl+Alt+click toggles collecting; the tooltip says so
+    local env = b5.env
+    local hooked, tipHook
+    env.HandleModifiedItemClick = function() end
+    env.hooksecurefunc = function(name, fn) if name == "HandleModifiedItemClick" then hooked = fn end end
+    env.IsAltKeyDown, env.IsShiftKeyDown, env.IsControlKeyDown = function() return true end, function() return false end, function() return env.ctrl end
+    env.Enum = { TooltipDataType = { Item = 0 } }
+    env.TooltipDataProcessor = { AddTooltipPostCall = function(_, fn) tipHook = fn end }
+    local tipLines = {}
+    env.GameTooltip.AddLine = function(_, t) tipLines[#tipLines + 1] = t end
+    local chunk = assert(loadfile("BoxStack/BoxStack.lua"))
+    setfenv(chunk, env)("BoxStack", env.ns)
+    local f = b5.frames[#b5.frames]
+    f.scripts.OnEvent(f, "PLAYER_LOGIN")
+    local bagLoc = { IsBagAndSlot = function() return true end }
+    env.ctrl = true
+    hooked("|Hitem:6303::|h[Raw Slitherskin Mackerel]|h", bagLoc)
+    assert(env.BoxStackCharDB.collect[6303] and not env.BoxStackDB.keep[6303], "ctrl+alt+click collects (and does not keep)")
+    tipHook(env.GameTooltip, { id = 6303 })
+    assert(tipLines[#tipLines] == "BoxStack: collected by this character", tostring(tipLines[#tipLines]))
+    hooked("|Hitem:6303::|h[Raw Slitherskin Mackerel]|h", bagLoc)
+    assert(not env.BoxStackCharDB.collect[6303], "again: stops collecting")
 end
 
 -- the bags open with a trade window and close with it (only if it opened them: CloseAllBags(TradeFrame) checks that)

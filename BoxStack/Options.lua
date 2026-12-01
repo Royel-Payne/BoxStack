@@ -1,6 +1,7 @@
 -- BoxStack settings page: Options > AddOns > BoxStack, or /bst options.
--- Two switches (consumables, greys), opening the bags with a trade, and the keep list: kept items with Remove, beside the items in your bags that could
--- merge with Keep (this window closes the bags, so they are listed here; Alt+click in the bags works too). Items from Keep.lua show but can only be changed in that file.
+-- Two switches (consumables, greys), opening the bags with a trade, and your lists: kept and collected items with Remove,
+-- beside the items in your bags with Keep / Collect (this window closes the bags, so they are listed here; Alt+click and
+-- Ctrl+Alt+click in the bags work too). Items from Keep.lua show but can only be changed in that file.
 local _, ns = ...
 if not (Settings and Settings.RegisterCanvasLayoutCategory) then return end
 
@@ -86,13 +87,15 @@ checkbox(trade, trade.top, "Open your bags when a trade opens",
     function(on) ns.SetSetting("openBags", on) end)
 
 -- Keep list: kept items (Remove) beside the items in your bags that could merge (Keep) ---------------------------
-local kept = section(panel, trade, "Kept items",
-    "Never merged by either character. Click Keep on the right, or Alt+click the item in your bags.",
-    30 + LIST_ROWS * ROW + 34)
+local kept = section(panel, trade, "Kept and collected items",
+    "Kept: never merged by either character (Alt+click in your bags). Collect: your other character gives you all of " ..
+    "it in a trade, e.g. raw fish to your cook (Ctrl+Alt+click; this character only).",
+    30 + LIST_ROWS * ROW + 34 + 12)
+kept.top = kept.top + 12
 
--- A scrolling list of rows: icon, name, note, and one button.
+-- A scrolling list of rows: icon, name, note, and up to two buttons.
 -- left, right: {point on the box, x offset} for the list's left and right edges.
-local function List(parent, label, left, right, buttonText)
+local function List(parent, label, left, right)
     local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOP", parent, "TOP", 0, -(parent.top + 20))
     scroll:SetPoint("BOTTOM", parent, "BOTTOM", 0, BOX_PAD)
@@ -117,32 +120,39 @@ local function List(parent, label, left, right, buttonText)
         r.icon = r:CreateTexture(nil, "ARTWORK")
         r.icon:SetSize(18, 18)
         r.icon:SetPoint("LEFT", r, "LEFT", 4, 0)
-        r.button = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
-        r.button:SetSize(64, 20)
-        r.button:SetPoint("RIGHT", r, "RIGHT", -2, 0)
-        r.button:SetText(buttonText)
+        r.buttons = {}
+        for b = 1, 2 do
+            local btn = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+            btn:SetSize(58, 20)
+            btn:SetPoint("RIGHT", r, "RIGHT", -2 - (b - 1) * 60, 0)
+            r.buttons[b] = btn
+        end
         r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
-        r.name:SetPoint("RIGHT", r.button, "LEFT", -40, 0)
+        r.name:SetPoint("RIGHT", r.buttons[2], "LEFT", -34, 0)
         r.name:SetJustifyH("LEFT")
         r.name:SetWordWrap(false)
         r.note = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        r.note:SetPoint("RIGHT", r.button, "LEFT", -4, 0)
+        r.note:SetPoint("RIGHT", r.buttons[2], "LEFT", -4, 0)
         rows[i] = r
         return r
     end
-    -- items: { {id, name, note, onClick (nil: no button)} }
+    -- items: { {id, name, note, buttons = { {text, onClick} (rightmost first), ... }} }
     return function(items, emptyText)
         for i, it in ipairs(items) do
             local r = Row(i)
             r.icon:SetTexture(it.id and C_Item.GetItemIconByID(it.id) or 134400)
             r.name:SetText(it.name)
             r.note:SetText(it.note or "")
-            if it.onClick then
-                r.button:Show()
-                r.button:SetScript("OnClick", it.onClick)
-            else
-                r.button:Hide()
+            for b, btn in ipairs(r.buttons) do
+                local spec = it.buttons and it.buttons[b]
+                if spec then
+                    btn:SetText(spec[1])
+                    btn:SetScript("OnClick", spec[2])
+                    btn:Show()
+                else
+                    btn:Hide()
+                end
             end
             r:Show()
         end
@@ -154,8 +164,8 @@ local function List(parent, label, left, right, buttonText)
 end
 
 -- each list takes half the box; the scroll bars sit right of each list
-local showKept = List(kept, "Kept", { "LEFT", BOX_PAD }, { "CENTER", -30 }, "Remove")
-local showBags = List(kept, "In your bags, could merge", { "CENTER", 10 }, { "RIGHT", -BOX_PAD - 22 }, "Keep")
+local showKept = List(kept, "Your lists", { "LEFT", BOX_PAD }, { "CENTER", -30 })
+local showBags = List(kept, "In your bags", { "CENTER", 10 }, { "RIGHT", -BOX_PAD - 22 })
 -- a thin line between the two lists
 do
     local mid = kept:CreateTexture(nil, "ARTWORK")
@@ -168,16 +178,26 @@ end
 refreshers[#refreshers + 1] = function()
     local items = {}
     for _, it in ipairs(ns.KeptList()) do
-        items[#items + 1] = { id = it.id, name = it.name, note = it.fromFile and "Keep.lua" or nil,
-                              onClick = not it.fromFile and function() ns.Unkeep(it.id) Refresh() end or nil }
+        items[#items + 1] = { id = it.id, name = it.name, note = it.fromFile and "kept, Keep.lua" or "kept",
+                              buttons = not it.fromFile and { { "Remove", function() ns.Unkeep(it.id) Refresh() end } } or nil }
     end
-    showKept(items, "Nothing kept yet.")
+    for _, it in ipairs(ns.CollectList()) do
+        items[#items + 1] = { id = it.id, name = it.name, note = "collect",
+                              buttons = { { "Remove", function() ns.Uncollect(it.id) Refresh() end } } }
+    end
+    showKept(items, "Nothing kept or collected yet.")
     local bags = {}
     for _, it in ipairs(ns.Candidates()) do
-        bags[#bags + 1] = { id = it.id, name = it.name, note = "x" .. it.total,
-                            onClick = function() ns.Keep(it.id, it.name) Refresh() end }
+        local buttons = {}
+        if it.collectable and not ns.Collects(it.id) then
+            buttons[#buttons + 1] = { "Collect", function() ns.Collect(it.id, it.name) Refresh() end }
+        end
+        if it.merges then
+            buttons[#buttons + 1] = { "Keep", function() ns.Keep(it.id, it.name) Refresh() end }
+        end
+        if #buttons > 0 then bags[#bags + 1] = { id = it.id, name = it.name, note = "x" .. it.total, buttons = buttons } end
     end
-    showBags(bags, "Nothing in your bags that could merge.")
+    showBags(bags, "Nothing in your bags to keep or collect.")
 end
 
 panel.OnRefresh = Refresh
