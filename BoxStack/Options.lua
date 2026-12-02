@@ -82,9 +82,13 @@ checkbox(merges, merges.top + ROW, "Keep grey items with each character",
 -- Trade window ------------------------------------------------------------------------------------------------------
 local trade = section(panel, merges, "Trade window", "Any trade, not only with your other character.", ROW + 36)
 checkbox(trade, trade.top, "Open your bags when a trade opens",
-    "So you can click items into the trade right away. They close with the trade, unless they were open already.",
+    "So you can click items into the trade right away. They close with the trade, unless they were open already. Switching it off takes effect after a /reload.",
     function() return ns.Setting("openBags") ~= false end,
-    function(on) ns.SetSetting("openBags", on) end)
+    function(on)
+        ns.SetSetting("openBags", on)
+        if on then ns.HookBags()
+        elseif ns.BagsHooked() then print("|cff66ccffBoxStack|r: bags stop opening with trades after a /reload.") end
+    end)
 
 -- Keep list: kept items (Remove) beside the items in your bags that could merge (Keep) ---------------------------
 local kept = section(panel, trade, "Kept and collected items",

@@ -49,7 +49,8 @@ local function client(name, other, bags, keep)
     env.ClearCursor = function() cursor = nil end
     env.ClickTradeButton = function(i) if cursor and not trade[i] then trade[i] = cursor cursor = nil end end
     env.GetTradePlayerItemInfo = function(i) if trade[i] then return "x" end end
-    env.TradeFrame = {}
+    env.TradeFrame = { hooks = {} }
+    function env.TradeFrame:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {} table.insert(self.hooks[k], fn) end
     env.bagCalls = {}
     env.OpenAllBags = function(frame) env.bagCalls[#env.bagCalls + 1] = { "open", frame } end
     env.CloseAllBags = function(frame) env.bagCalls[#env.bagCalls + 1] = { "close", frame } end
@@ -401,18 +402,24 @@ do
     assert(b.given() == "Linen Cloth 3", "reagent bag: " .. b.given())
 end
 
--- the bags open with a trade window and close with it (only if it opened them: CloseAllBags(TradeFrame) checks that)
+-- the bags open with a trade window and close with it (only if it opened them: CloseAllBags(TradeFrame) checks that).
+-- Blizzard's functions themselves are the hooks, never a BoxStack function around them: that is what keeps the bank's
+-- protected actions working (addon code calling OpenAllBags taints FRAME_THAT_OPENED_BAGS).
 do
     local c = client("Arden", "Brisa", { [0] = { { 2589, 5 } } })
+    local tf = c.env.TradeFrame
     c.fire("PLAYER_LOGIN")
-    c.fire("TRADE_SHOW")
-    local calls = c.env.bagCalls
-    assert(#calls == 1 and calls[1][1] == "open" and calls[1][2] == c.env.TradeFrame, "bags open with the trade")
-    c.fire("TRADE_CLOSED")
-    assert(#calls == 2 and calls[2][1] == "close" and calls[2][2] == c.env.TradeFrame, "and close with it")
-    c.env.ns.SetSetting("openBags", false)
-    c.fire("TRADE_SHOW")
-    assert(#calls == 2, "switched off: bags left alone")
+    assert(#tf.hooks.OnShow == 1 and tf.hooks.OnShow[1] == c.env.OpenAllBags, "OnShow hook is OpenAllBags itself")
+    assert(#tf.hooks.OnHide == 1 and tf.hooks.OnHide[1] == c.env.CloseAllBags, "OnHide hook is CloseAllBags itself")
+    c.fire("TRADE_SHOW") c.fire("TRADE_CLOSED")
+    assert(#c.env.bagCalls == 0, "BoxStack never calls them itself")
+    c.env.ns.HookBags()
+    assert(#tf.hooks.OnShow == 1, "hooked once")
+    -- switched off before login: no hooks
+    local d = client("Arden", "Brisa", { [0] = {} })
+    d.env.BoxStackDB = { openBags = false }
+    d.fire("PLAYER_LOGIN")
+    assert(not d.env.TradeFrame.hooks.OnShow, "off: not hooked")
 end
 
 io.write("stack harness OK\n")

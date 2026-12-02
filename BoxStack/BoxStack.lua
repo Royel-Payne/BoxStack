@@ -245,6 +245,20 @@ end
 ------------------------------------------------------------------------------------------------------------------------
 -- Events
 ------------------------------------------------------------------------------------------------------------------------
+-- Bags open with the trade window and close with it (only if it opened them), like the mailbox and the auction house.
+-- Blizzard's own OpenAllBags / CloseAllBags are hooked directly onto the window's OnShow / OnHide, so no BoxStack code
+-- runs: calling them from addon code taints FRAME_THAT_OPENED_BAGS, and the bank then can't buy a bag slot ("BoxStack
+-- has been blocked"). Hooks can't be removed, so switching this off takes effect after a /reload.
+local bagsHooked = false
+function ns.HookBags()
+    if bagsHooked or Setting("openBags") == false then return end
+    if not (TradeFrame and TradeFrame.HookScript and OpenAllBags and CloseAllBags) then return end
+    TradeFrame:HookScript("OnShow", OpenAllBags)       -- OpenAllBags(TradeFrame)
+    TradeFrame:HookScript("OnHide", CloseAllBags)      -- CloseAllBags(TradeFrame)
+    bagsHooked = true
+end
+function ns.BagsHooked() return bagsHooked end
+
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("TRADE_SHOW")
@@ -261,9 +275,8 @@ f:SetScript("OnEvent", function(_, event, ...)
         cdb = BoxStackCharDB
         cdb.collect = cdb.collect or {}             -- [itemID] = name: this character collects these (per character)
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+        ns.HookBags()
     elseif event == "TRADE_SHOW" then
-        -- like the mailbox and the auction house do: bags open with the window, and close with it only if it opened them
-        if Setting("openBags") ~= false and OpenAllBags and TradeFrame then OpenAllBags(TradeFrame) end
         MakeButton()
         partner, theirs, parts, give = GetUnitName("NPC", true), nil, {}, nil
         theirCollect, collectParts = nil, {}
@@ -276,7 +289,6 @@ f:SetScript("OnEvent", function(_, event, ...)
         C_Timer.After(3.5, Refresh)
     elseif event == "TRADE_CLOSED" then
         partner, theirs, give, theirCollect = nil, nil, nil, nil
-        if CloseAllBags and TradeFrame then CloseAllBags(TradeFrame) end
     elseif event == "TRADE_PLAYER_ITEM_CHANGED" then
         Refresh()
     elseif event == "CHAT_MSG_ADDON" then
